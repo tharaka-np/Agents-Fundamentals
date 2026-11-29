@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "bin": {
-    "agi": "./dist/cli.js"
+    "hello-smith": "./dist/cli.js"
   },
   "files": [
     "dist"
