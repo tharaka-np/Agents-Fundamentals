@@ -1,12 +1,13 @@
 import "dotenv/config";
-import { generateText, type ModelMessage } from "ai";
+import { generateText, streamText, type ModelMessage } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { Laminar, getTracer } from "@lmnr-ai/lmnr";
 
 import { SYSTEM_PROMPT } from "./system/prompt.js";
-import type { AgentCallbacks } from "../types.js";
+import type { AgentCallbacks, ToolCallInfo } from "../types.js";
 import { tools } from "./tools/index.ts";
 import { executeTool } from "./executeTool.ts";
+import { filterCompatibleMessages } from "./system/filterMessages.ts";
 
 const MODEL_NAME = "gpt-5-mini";
 
@@ -19,44 +20,92 @@ export async function runAgent(
   conversationHistory: ModelMessage[] = [],
   callbacks?: AgentCallbacks,
 ): Promise<ModelMessage[]> {
+
+  const workingHistory = filterCompatibleMessages(conversationHistory);
   const messages: ModelMessage[] = [
-    ...conversationHistory,
-    { role: "user", content: userMessage },
+    { role: "system", content: SYSTEM_PROMPT },
+    ...workingHistory,
+    { role: "user", content: userMessage }
   ];
 
-  const { text, toolCalls } = await generateText({
-    model: openai(MODEL_NAME),
-    messages,
-    system: SYSTEM_PROMPT,
-    tools,
-    experimental_telemetry: {
-      isEnabled: true,
-      tracer: getTracer(),
-    },
-  });
+  let fullResponse = "";
 
-  for (const tc of toolCalls) {
-    callbacks?.onToolCallStart(tc.toolName, tc.input);
+  while (true) {
+    const result = streamText({
+      model: openai(MODEL_NAME),
+      messages,
+      tools,
+      experimental_telemetry: {
+        isEnabled: true,
+        tracer: getTracer()
+      }
+    });
 
-    const approved = callbacks
-      ? await callbacks.onToolApproval(tc.toolName, tc.input)
-      : true;
-    if (!approved) {
-      callbacks?.onToolCallEnd(tc.toolName, "Tool call rejected by user");
-      continue;
+    const toolCalls: ToolCallInfo[] = [];
+    let currentText = "";
+    let streamError: Error | null = null;
+
+    try {
+      for await (const chunk of result.fullStream) {
+        if(chunk.type === "text-delta") { //text-delta -> new token came in
+          currentText += chunk.text;
+          callbacks?.onToken(chunk.text);
+        }
+
+        if(chunk.type === "tool-call") { //Model request a tool call
+          const input = 'input' in chunk ? chunk.input : {};
+          toolCalls.push({
+            toolCallId: chunk.toolCallId,
+            toolName: chunk.toolName,
+            args: input as any
+          });
+          callbacks?.onToolCallStart(chunk.toolName, input);
+        }
+      }
+    } catch (e) {
+      streamError = e as Error;
+      if (!currentText && !streamError.message.includes('No output generated')) {
+        throw streamError;
+      }
     }
 
-    const result = await executeTool(tc.toolName, tc.input);
-    callbacks?.onToolCallEnd(tc.toolName, result);
+    fullResponse += currentText;
+
+    // 1st Break case: If there's an error comes from the model
+    if(streamError && !currentText) {
+      fullResponse = "I apologize, but I wasn't able to generate a response. Could you please try rephrasing your message?";
+      callbacks?.onToken(fullResponse);
+      break;
+    }
+
+    const responseMessages = await result.response;
+    const finishReason = await result.finishReason;
+
+    // 2nd Break case: There's no any tool calls so the model is ready to answer
+    if(finishReason !== "tool-calls" || toolCalls.length === 0) {
+      messages.push(...responseMessages.messages);
+      break;
+    }
+        
+    messages.push(...responseMessages.messages);
+
+    //Executing tools
+    for (const tc of toolCalls) {
+      const result = await executeTool(tc.toolName, tc.args);
+      callbacks?.onToolCallEnd(tc.toolName, result);
+      messages.push({
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: tc.toolCallId,
+            toolName: tc.toolName,
+            output: { type: "text", value: result }
+          }
+        ]
+      });
+    }
   }
-
-  if (text) {
-    callbacks?.onToken(text);
-  }
-  callbacks?.onComplete(text);
-
-  //Flushing all logs to the Laminar at the end without wait
-  Laminar.flush();
-
-  return [...messages, { role: "assistant", content: text }];
+  callbacks?.onComplete(fullResponse);
+  return messages;
 }
