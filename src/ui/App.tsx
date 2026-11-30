@@ -106,7 +106,7 @@ export function App() {
     <Box flexDirection="column" padding={1}>
       <Box marginBottom={1}>
         <Text bold color="magenta">
-          🤖 AI Agent
+          🤖 AI Agent - Mr Smith
         </Text>
         <Text dimColor> (type "exit" to quit)</Text>
       </Box>
