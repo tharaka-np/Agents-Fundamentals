@@ -13,23 +13,38 @@ export const filterCompatibleMessages = (
       return true;
     }
 
-    // Keep assistant messages that have text content
+    // Keep assistant messages that have text or tool-call content. Tool-call
+    // messages must remain paired with their corresponding tool results.
     if (msg.role === "assistant") {
       const content = msg.content;
       if (typeof content === "string" && content.trim()) {
         return true;
       }
-      // Check for array content with text parts
+
       if (Array.isArray(content)) {
-        const hasTextContent = content.some((part: unknown) => {
+        const hasCompatibleContent = content.some((part: unknown) => {
           if (typeof part === "string" && part.trim()) return true;
-          if (typeof part === "object" && part !== null && "text" in part) {
-            const textPart = part as { text?: string };
-            return textPart.text && textPart.text.trim();
+
+          if (typeof part !== "object" || part === null) {
+            return false;
           }
+
+          if (
+            "type" in part &&
+            (part as { type?: unknown }).type === "tool-call"
+          ) {
+            return true;
+          }
+
+          if ("text" in part) {
+            const textPart = part as { text?: string };
+            return Boolean(textPart.text?.trim());
+          }
+
           return false;
         });
-        return hasTextContent;
+
+        return hasCompatibleContent;
       }
     }
 

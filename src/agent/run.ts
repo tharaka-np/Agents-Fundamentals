@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { generateText, streamText, type ModelMessage } from "ai";
+import { streamText, type ModelMessage } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { Laminar, getTracer } from "@lmnr-ai/lmnr";
 
@@ -8,6 +8,14 @@ import type { AgentCallbacks, ToolCallInfo } from "../types.js";
 import { tools } from "./tools/index.ts";
 import { executeTool } from "./executeTool.ts";
 import { filterCompatibleMessages } from "./system/filterMessages.ts";
+import {
+  getModelLimits,
+  estimateMessagesTokens,
+  isOverThreshold,
+  calculateUsagePercentage,
+  compactConversation,
+  DEFAULT_THRESHOLD
+} from "./context/index.ts";
 
 const MODEL_NAME = "gpt-5-mini";
 
@@ -21,12 +29,21 @@ export async function runAgent(
   callbacks?: AgentCallbacks,
 ): Promise<ModelMessage[]> {
 
+  const modelLimits = getModelLimits(MODEL_NAME);
   const workingHistory = filterCompatibleMessages(conversationHistory);
-  const messages: ModelMessage[] = [
+  let messages: ModelMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
     ...workingHistory,
     { role: "user", content: userMessage }
   ];
+
+  //Checking the current token count of the messages history
+  const currentTokenCount = estimateMessagesTokens(messages);
+
+  //Checking the current token count exceeded the model context window
+  if(isOverThreshold(currentTokenCount.total, modelLimits.contextWindow)) {
+    messages = await compactConversation(workingHistory, MODEL_NAME);
+  }
 
   let fullResponse = "";
 
@@ -40,6 +57,20 @@ export async function runAgent(
         tracer: getTracer()
       }
     });
+
+    const reportTokenUsage = () => {
+      if(callbacks?.onTokenUsage) {
+        const usage = estimateMessagesTokens(messages);
+        callbacks.onTokenUsage({
+          inputTokens: usage.input,
+          outputTokens: usage.output,
+          totalTokens: usage.total,
+          contextWindow: modelLimits.contextWindow,
+          threshold: DEFAULT_THRESHOLD,
+          percentage: calculateUsagePercentage(usage.total, modelLimits.contextWindow)
+        })
+      }
+    }
 
     const toolCalls: ToolCallInfo[] = [];
     let currentText = "";
@@ -84,10 +115,18 @@ export async function runAgent(
     // 2nd Break case: There's no any tool calls so the model is ready to answer
     if(finishReason !== "tool-calls" || toolCalls.length === 0) {
       messages.push(...responseMessages.messages);
+      reportTokenUsage();
       break;
     }
-        
-    messages.push(...responseMessages.messages);
+
+    // Demo only: exclude the AI SDK's automatically generated tool result so the
+    // tool execution lifecycle can be shown explicitly. In production, prefer
+    // letting the AI SDK execute the tool and manage its result automatically.
+    const assistantMessages = responseMessages.messages.filter(
+      (message) => message.role !== "tool",
+    );
+    messages.push(...assistantMessages);
+    reportTokenUsage();
 
     //Executing tools
     for (const tc of toolCalls) {
@@ -104,6 +143,7 @@ export async function runAgent(
           }
         ]
       });
+      reportTokenUsage();
     }
   }
   callbacks?.onComplete(fullResponse);
