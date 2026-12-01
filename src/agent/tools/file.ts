@@ -3,6 +3,8 @@ import { z } from "zod";
 import fs from "node:fs/promises";
 import nodePath from "node:path";
 
+import type { AgentToolContext } from "../../types.ts";
+
 export const readFile = tool({
   description: "Read the contents of a file at the specified path. Use this to examine file contents.",
   inputSchema: z.object({
@@ -81,17 +83,32 @@ export const deleteFile = tool({
   inputSchema: z.object({
     path: z.string().describe("The path to the file to delete"),
   }),
-  execute: async ({ path: filePath } : { path: string}) => {
+  execute: async (
+    { path: filePath },
+    { experimental_context },
+  ) => {
+    const context = experimental_context as AgentToolContext | undefined;
+    // Default to denied if no approval handler is available.
+    const approved =
+      await context?.requestApproval?.("deleteFile", {
+        path: filePath,
+      }) ?? false;
+
+    if (!approved) {
+      return `Deletion rejected by the user: ${filePath}`;
+    }
+
     try {
       await fs.unlink(filePath);
       return `Successfully deleted ${filePath}`;
-
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
+
       if (err.code === "ENOENT") {
         return `Error: File not found: ${filePath}`;
       }
+
       return `Error deleting file: ${err.message}`;
     }
-  }
+  },
 });

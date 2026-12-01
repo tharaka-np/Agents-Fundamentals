@@ -119,18 +119,43 @@ export async function runAgent(
       break;
     }
 
-    // Demo only: exclude the AI SDK's automatically generated tool result so the
-    // tool execution lifecycle can be shown explicitly. In production, prefer
-    // letting the AI SDK execute the tool and manage its result automatically.
+    // Demo purpose only:
+    // Provider-hosted tools such as webSearch must retain the AI SDK-generated
+    // call/result messages. For local-only tool steps, automatic results are
+    // excluded so execution can be demonstrated manually. In production, prefer
+    // letting the AI SDK execute tools and manage their result messages.
+    const hasProviderToolCall = toolCalls.some(
+      (toolCall) => toolCall.toolName === "webSearch",
+    );
+
+    if (hasProviderToolCall) {
+      // Provider tools execute on OpenAI's side. Preserve their complete
+      // call/result messages and let the next model step consume them.
+      messages.push(...responseMessages.messages);
+      reportTokenUsage();
+      continue;
+    }
+
     const assistantMessages = responseMessages.messages.filter(
       (message) => message.role !== "tool",
     );
+
     messages.push(...assistantMessages);
     reportTokenUsage();
 
     //Executing tools
     for (const tc of toolCalls) {
-      const result = await executeTool(tc.toolName, tc.args);
+      if (tc.toolName === "webSearch") {
+        continue;
+      }
+
+      const result = await executeTool(
+        tc.toolName,
+        tc.args,
+        {
+          requestApproval: callbacks?.onToolApproval,
+        },
+      );
       callbacks?.onToolCallEnd(tc.toolName, result);
       messages.push({
         role: "tool",

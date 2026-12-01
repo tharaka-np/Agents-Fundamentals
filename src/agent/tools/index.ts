@@ -1,8 +1,7 @@
-import { openai } from "@ai-sdk/openai";
-
 import { getDateTime } from "./dateTime.ts";
 import { readFile, writeFile, listFiles, deleteFile } from "./file.ts";
 import { webSearch } from "./webSearch.ts";
+import { runCommand } from "./shell.ts";
 
 // All tools combined for the agent
 export const tools = {
@@ -11,7 +10,8 @@ export const tools = {
   readFile,
   writeFile,
   listFiles,
-  deleteFile
+  deleteFile,
+  runCommand
 };
 
 //If only want to export files related tools
@@ -20,6 +20,10 @@ export const fileTools = {
   writeFile,
   listFiles,
   deleteFile
+}
+
+export const shellTools = {
+  runCommand
 }
 
 export const webSearchTools = {

@@ -33,3 +33,10 @@ export interface TokenUsageInfo {
   threshold: number;
   percentage: number;
 }
+
+export interface AgentToolContext {
+  requestApproval?: (
+    toolName: string,
+    args: unknown,
+  ) => Promise<boolean>;
+}

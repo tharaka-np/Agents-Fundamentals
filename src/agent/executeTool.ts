@@ -1,13 +1,15 @@
 import { tools } from "./tools/index.ts";
+import type { AgentToolContext } from "../types.ts";
 
 export type ToolName = keyof typeof tools;
 
 export async function executeTool(
   name: string,
-  args: any //Record<string, unknown>,
+  args: any, //Record<string, unknown>,
+  context: AgentToolContext = {},
 ): Promise<string> {
   const tool = tools[name as ToolName];
-
+  
   if (!tool) {
     return `Unknown tool: ${name}`;
   }
@@ -22,6 +24,8 @@ export async function executeTool(
   const result = await execute(args as any, {
     toolCallId: "",
     messages: [],
+    experimental_context: context,
+
   });
 
   return String(result);
